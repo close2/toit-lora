@@ -82,6 +82,10 @@ class MemoryStateStore implements StateStore:
         --application-session-key=session.application-session-key
         --uplink-counter=session.uplink-counter
         --downlink-counter=session.downlink-counter
+        --rx1-offset=session.rx1-offset
+        --rx2-data-rate=session.rx2-data-rate
+        --receive-delay-ms=session.receive-delay-ms
+        --acknowledge-downlink=session.acknowledge-downlink
 
 /** Provides serialized service access to one LoRaWAN Class A end device. */
 class EndDeviceServiceProvider extends services.ServiceProvider
