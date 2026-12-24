@@ -208,6 +208,9 @@ class Sx1262 implements radio.Radio:
       if asleep_: return
       write-command_ SET-SLEEP_ #[0x00] --wait=false
       asleep_ = true
+      // The radio needs about 500us to switch off, and must not be selected
+      // during that time.  See section 13.1.1 of the data sheet.
+      sleep-ms_ 2
 
   /** See $radio.Radio.close. */
   close -> none:
