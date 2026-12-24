@@ -129,12 +129,20 @@ class ClassA:
         --confirmed=confirmed
         --adr=adr
         --acknowledgement=session.acknowledge-downlink
+    acknowledges := session.acknowledge-downlink
     session.uplink-counter++
-    on-counter-reserved.call
-    configure_ uplink
-    radio_.transmit frame
-    transmitted-at := Time.monotonic-us
+    // Cleared before the session is saved.  Otherwise a device that is opened
+    // again would acknowledge downlinks that it never received.
     session.acknowledge-downlink = false
+    is-transmitted := false
+    try:
+      on-counter-reserved.call
+      configure_ uplink
+      radio_.transmit frame
+      is-transmitted = true
+    finally:
+      if acknowledges and not is-transmitted: session.acknowledge-downlink = true
+    transmitted-at := Time.monotonic-us
     return receive-data-windows_ uplink transmitted-at
 
   /**
@@ -176,15 +184,31 @@ class ClassA:
       uplink/region.RadioParameters
       transmitted-at/int:
     downlink/frames.Downlink? := receive-windows_ uplink transmitted-at receive-delay-ms: | frame/ByteArray |
-      frames.parse-downlink frame
-          --network-session-key=session.network-session-key
-          --application-session-key=session.application-session-key
-          --device-address=session.device-address
-          --frame-counter=(reconstruct-counter_ session.downlink-counter frame)
+      if is-last-downlink_ frame:
+        // The network didn't get the acknowledgement.  Acknowledge the downlink
+        // again, but don't return it a second time.
+        repeated := parse-downlink_ frame --counter=(session.downlink-counter - 1)
+        if repeated.confirmed: session.acknowledge-downlink = true
+        null
+      else:
+        parse-downlink_ frame
+            --counter=(reconstruct-counter_ session.downlink-counter frame)
     if not downlink: return null
     session.downlink-counter = downlink.frame-counter + 1
     if downlink.confirmed: session.acknowledge-downlink = true
     return downlink
+
+  parse-downlink_ frame/ByteArray --counter/int -> frames.Downlink:
+    return frames.parse-downlink frame
+        --network-session-key=session.network-session-key
+        --application-session-key=session.application-session-key
+        --device-address=session.device-address
+        --frame-counter=counter
+
+  /// Whether the $frame has the counter of the last downlink.
+  is-last-downlink_ frame/ByteArray -> bool:
+    if session.downlink-counter == 0 or frame.size < 8: return false
+    return (frame[6] | (frame[7] << 8)) == (session.downlink-counter - 1) & 0xffff
 
   /**
   Listens in both receive windows.

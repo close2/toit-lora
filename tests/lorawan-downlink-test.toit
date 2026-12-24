@@ -19,6 +19,9 @@ ADDRESS ::= 0x2601_1bda
 
 main:
   confirmed-downlink-test
+  repeated-downlink-test
+  failed-transmission-test
+  service-acknowledges-once-test
   foreign-frames-test
   join-test
   service-keeps-receive-parameters-test
@@ -40,6 +43,63 @@ confirmed-downlink-test:
   expect-equals "off" (endpoint.send "d").payload.to-string
   expect-null (endpoint.send "e")
   expect-not (is-acknowledgement radio.transmitted[4])
+
+/// If the acknowledgement gets lost, then the network sends the same frame again.
+repeated-downlink-test:
+  radio := FakeRadio
+  endpoint := create-endpoint radio
+  frame := build-downlink "on" --counter=0 --confirmed
+  radio.responses = [frame]
+  expect-equals "on" (endpoint.send "a").payload.to-string
+  radio.responses = [frame]
+  expect-null (endpoint.send "b")
+  expect (is-acknowledgement radio.transmitted[1])
+  expect-null (endpoint.send "c")
+  expect (is-acknowledgement radio.transmitted[2])
+  expect-null (endpoint.send "d")
+  expect-not (is-acknowledgement radio.transmitted[3])
+
+/// The acknowledgement isn't lost if the uplink can't be sent.
+failed-transmission-test:
+  radio := FakeRadio
+  endpoint := create-endpoint radio
+  radio.responses = [build-downlink "on" --counter=0 --confirmed]
+  endpoint.send "a"
+  radio.is-broken = true
+  expect-throw "BROKEN": endpoint.send "b"
+  radio.is-broken = false
+  endpoint.send "c"
+  expect (is-acknowledgement radio.transmitted.last)
+
+/// A device that is opened for each uplink acknowledges a downlink only once.
+service-acknowledges-once-test:
+  radio := FakeRadio
+  store := provider.MemoryStateStore
+      --session=device.Session
+          --device-address=ADDRESS
+          --network-session-key=KEY
+          --application-session-key=KEY
+          --receive-delay-ms=1
+  installed := provider.install
+      --open=:: device.ClassA --radio=radio --region=region.Eu868 --receive-window-ms=1
+      --close=:: null
+      --state-store=store
+      --credentials=(provider.OtaaCredentials
+          --application-key=KEY
+          --join-eui=(ByteArray 8)
+          --device-eui=(ByteArray 8))
+  frame := build-downlink "on" --counter=0 --confirmed
+  // The network repeats the downlink once.
+  [[frame], [frame], [], []].do: | responses/List |
+    radio.responses = responses
+    client := end-device-service.v1
+    client.send "a"
+    client.close
+    // The device is closed in the background.
+    sleep --ms=50
+  installed.uninstall
+  expect-equals [false, true, true, false]
+      radio.transmitted.map: is-acknowledgement it
 
 /// Frames of other devices and repeated frames are ignored.
 foreign-frames-test:
@@ -161,10 +221,12 @@ build-join-accept -> ByteArray:
 class FakeRadio implements lora.Radio:
   transmitted/List := []
   responses/List := []
+  is-broken/bool := false
 
   configure configuration/lora.Configuration -> none:
 
   transmit payload/io.Data -> none:
+    if is-broken: throw "BROKEN"
     transmitted.add payload
 
   receive --header-timeout-ms/int?=null -> lora.Packet?:

@@ -171,7 +171,12 @@ class EndDeviceServiceProvider extends services.ServiceProvider
         --adr=arguments[3]
         --on-counter-reserved=:
           state-store_.save-session end-device.session
-    if not downlink: return null
+    if not downlink:
+      // The last downlink was repeated and must be acknowledged again.
+      if end-device.session.acknowledge-downlink:
+        critical-do --no-respect-deadline:
+          state-store_.save-session end-device.session
+      return null
     // A received downlink must be committed before it is exposed to the
     // client, otherwise a reset could allow the same frame to be processed
     // again.
